@@ -1,0 +1,9 @@
+@echo off
+setlocal
+chcp 65001 >nul
+cd /d "%~dp0"
+set "PHP=php"
+if exist "C:\xampp\php\php.exe" set "PHP=C:\xampp\php\php.exe"
+if exist "%~dp0..\..\php\php.exe" set "PHP=%~dp0..\..\php\php.exe"
+"%PHP%" tools\mailbox.php --ask
+pause

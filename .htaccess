@@ -1,0 +1,8 @@
+Options -Indexes
+<FilesMatch "(^\.|\.sql$|\.md$|\.py$|\.txt$|\.bat$|\.key$)">
+    Require all denied
+</FilesMatch>
+
+<FilesMatch "(?i)\.(?:ini|env|log|json|bak|zip|rar|lock|conf|inc|sh|cmd|ps1|html|pdf)$">
+    Require all denied
+</FilesMatch>

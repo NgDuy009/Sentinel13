@@ -1,0 +1,31 @@
+﻿# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.json
+credentials.json
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Dependencies and caches
+node_modules/
+vendor/
+.cache/
+
+# Local database backups
+*.sql.zip
+*.sql.gz
+
+# Operating system
+desktop.ini

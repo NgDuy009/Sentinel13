@@ -1,0 +1,58 @@
+<?php
+// Self-contained Office Open XML writer. No Composer, network or Zip extension required.
+if(!defined('SENTINEL'))exit;
+function report_xml(string $text):string {
+ $text=preg_replace('/[^\x{9}\x{A}\x{D}\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u','',$text)??'';
+ // Escape literal OOXML control sequences too; all strings remain explicit text cells.
+ $text=preg_replace('/_(x[0-9a-fA-F]{4}_)/','_x005F_$1',$text)??$text;
+ return htmlspecialchars($text,ENT_XML1|ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+}
+function report_cell(string $ref,$value,int $style=0):string {
+ if(is_int($value)||is_float($value))return '<c r="'.$ref.'" s="'.$style.'"><v>'.$value.'</v></c>';
+ return '<c r="'.$ref.'" s="'.$style.'" t="inlineStr"><is><t xml:space="preserve">'.report_xml((string)$value).'</t></is></c>';
+}
+function report_row(int $r,array $values,array $styles=[],int $height=23):string {
+ $xml='<row r="'.$r.'" ht="'.$height.'" customHeight="1">';foreach(array_values($values) as $i=>$v)$xml.=report_cell(chr(65+$i).$r,$v,$styles[$i]??0);return $xml.'</row>';
+}
+function report_sheet(string $rows,array $widths,int $lastRow,int $freeze=0,string $filter='',array $merges=[],string $extra=''):string {
+ $cols='';foreach($widths as $i=>$w)$cols.='<col min="'.($i+1).'" max="'.($i+1).'" width="'.$w.'" customWidth="1"/>';
+ $view='<sheetViews><sheetView showGridLines="0" workbookViewId="0">'.($freeze?'<pane ySplit="'.$freeze.'" topLeftCell="A'.($freeze+1).'" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A'.($freeze+1).'" sqref="A'.($freeze+1).'"/>':'').'</sheetView></sheetViews>';
+ $m='';foreach($merges as $range)$m.='<mergeCell ref="'.$range.'"/>';
+ return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:'.chr(64+count($widths)).max(1,$lastRow).'"/>'.$view.'<sheetFormatPr defaultRowHeight="23"/><cols>'.$cols.'</cols><sheetData>'.$rows.'</sheetData>'.($filter?'<autoFilter ref="'.$filter.'"/>':'').($m?'<mergeCells count="'.count($merges).'">'.$m.'</mergeCells>':'').$extra.'<pageMargins left="0.35" right="0.35" top="0.5" bottom="0.5" header="0.2" footer="0.2"/><pageSetup orientation="landscape" paperSize="9" fitToWidth="1" fitToHeight="0"/></worksheet>';
+}
+function report_styles():string {
+ $fonts='';foreach([['17243A',11,0],['FFFFFF',19,1],['FFFFFF',11,1],['584A7E',11,0],['155D49',11,1],['8F510E',11,1],['9A244B',11,1],['202B45',18,1]] as [$color,$size,$bold])$fonts.='<font>'.($bold?'<b/>':'').'<sz val="'.$size.'"/><color rgb="FF'.$color.'"/><name val="Calibri"/><family val="2"/></font>';
+ $fills='<fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>';foreach(['211735','44356B','F1F4FA','E4F6EF','FFF3DA','FCE6EF','E9E5FA','FFFFFF'] as $c)$fills.='<fill><patternFill patternType="solid"><fgColor rgb="FF'.$c.'"/><bgColor indexed="64"/></patternFill></fill>';
+ $xfs='';foreach([[0,0,0],[1,2,0],[2,3,0],[3,0,0],[0,4,0],[4,5,0],[5,6,0],[6,7,0],[7,8,0],[0,9,0],[0,4,164],[0,9,164]] as [$font,$fill,$fmt])$xfs.='<xf numFmtId="'.$fmt.'" fontId="'.$font.'" fillId="'.$fill.'" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1" applyNumberFormat="1"><alignment vertical="center" wrapText="1"/></xf>';
+ return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm:ss"/></numFmts><fonts count="8">'.$fonts.'</fonts><fills count="10">'.$fills.'</fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="12">'.$xfs.'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+}
+// Store-only ZIP writer: bounded report size and portable on standard 64-bit PHP.
+function report_zip(array $files):string {
+ $local='';$central='';$offset=0;foreach($files as $name=>$bytes){$size=strlen($bytes);$crc=crc32($bytes);$n=strlen($name);
+ $entry=pack('VvvvvvVVVvv',0x04034b50,20,0,0,0,33,$crc,$size,$size,$n,0).$name.$bytes;
+ $central.=pack('VvvvvvvVVVvvvvvVV',0x02014b50,20,20,0,0,0,33,$crc,$size,$size,$n,0,0,0,0,0,$offset).$name;$local.=$entry;$offset+=strlen($entry);}
+ return $local.$central.pack('VvvvvVVv',0x06054b50,0,0,count($files),count($files),strlen($central),$offset,0);
+}
+function report_event_rows(array $events,int $matched,string $filterLabel,string $actor,int $now):string {
+ $count=count($events);$risk=['normal'=>0,'medium'=>0,'high'=>0];$types=[];$days=[];$users=[];$ok=0;$fail=0;$blocked=0;$alerts=0;
+ $riskLabels=['normal'=>'Thông thường','medium'=>'Cần kiểm tra','high'=>'Ưu tiên cao'];$riskStyles=['normal'=>5,'medium'=>6,'high'=>7];
+ $detail=report_row(1,['SENTINEL / NHẬT KÝ HỆ THỐNG'],[1],36).report_row(2,['Dữ liệu theo bộ lọc · UTC+7 · '.date('d/m/Y H:i:s',$now)],[3],25).report_row(3,[$filterLabel],[3],34).report_row(4,['ID','Thời gian (UTC+7)','Tài khoản','Sự kiện','Mức độ','IP','Trình duyệt / hệ điều hành','Chi tiết'],array_fill(0,8,2),30);
+ $rn=5;foreach($events as $r){$t=$r['event_type'];$level=risk_level($t);$risk[$level]++;$types[$t]=($types[$t]??0)+1;$day=date('Y-m-d',(int)$r['created_at']);$days[$day]??=[0,0,0,0];$days[$day][0]++;$days[$day][['normal'=>1,'medium'=>2,'high'=>3][$level]]++;if(!empty($r['user_id']))$users[(string)$r['user_id']]=true;if($t==='SUCCESS')$ok++;if(in_array($t,['FAIL','MFA_FAIL'],true))$fail++;if(in_array($t,['BLOCKED','RATE_BLOCK'],true))$blocked++;if(in_array($t,ALERT_TYPES,true))$alerts++;
+ $base=$rn%2?9:4;$dateStyle=$rn%2?11:10;$excelDate=(int)$r['created_at']/86400+25569+7/24;
+ $detail.=report_row($rn++,[(int)$r['id'],$excelDate,$r['username'],EVENT_LABELS[$t]??$t,$riskLabels[$level],$r['ip'],browser_label($r['client']),$r['detail']],[$base,$dateStyle,$base,$base,$riskStyles[$level],$base,$base,$base],64);}
+ if(!$count)$detail.=report_row($rn++,['Không có dữ liệu trong phạm vi đã chọn.'],[3],30);
+ $summary=report_row(1,['SENTINEL / BÁO CÁO NHẬT KÝ'],[1],38).report_row(2,['Xuất lúc '.date('d/m/Y H:i:s',$now).' (UTC+7) · Quản trị: '.$actor],[3],26).report_row(3,[$filterLabel],[3],36).report_row(4,[$matched>$count?'Giới hạn '.$count.' bản ghi mới nhất trên '.$matched.' bản ghi khớp. Tất cả thống kê dưới đây tính trên các dòng đã xuất.':'Thống kê trên toàn bộ '.$count.' bản ghi khớp bộ lọc.'],[3],34).report_row(5,['CHỈ SỐ TỔNG QUAN','GIÁ TRỊ','DIỄN GIẢI'],[2,2,2],28);
+ $metrics=[['Tổng sự kiện',$count,'Số dòng nhật ký đã xuất'],['Đăng nhập thành công',$ok,'Sự kiện SUCCESS'],['Xác thực thất bại',$fail,'Sai mật khẩu hoặc mã xác thực'],['Yêu cầu bị chặn',$blocked,'BLOCKED và RATE_BLOCK'],['Cảnh báo bảo mật',$alerts,'Số sự kiện thuộc nhóm cảnh báo'],['Tài khoản có ghi nhận',count($users),'Số tài khoản đã xác định, không tính tên không tồn tại']];
+ $i=6;foreach($metrics as $m)$summary.=report_row($i++,$m,[4,8,3],32);
+ $summary.=report_row(13,['MỨC ĐỘ SỰ KIỆN','SỐ LƯỢNG','TỶ TRỌNG'],[2,2,2],28);$i=14;foreach($risk as $k=>$n)$summary.=report_row($i++,[$riskLabels[$k],$n,$count?number_format(100*$n/$count,1,',','').' %':'0 %'],[$riskStyles[$k],8,4],30);
+ $summary.=report_row(18,['PHÂN LOẠI THEO SỰ KIỆN','SỐ LƯỢNG','MÃ SỰ KIỆN'],[2,2,2],28);arsort($types);$i=19;foreach($types as $k=>$n)$summary.=report_row($i++,[EVENT_LABELS[$k]??$k,$n,$k],[4,8,3],30);if(!$types)$summary.=report_row($i++,['Không có sự kiện',0,'—'],[4,8,3]);
+ $summary.=report_row($i+1,['Mức độ được phân loại theo quy tắc của hệ thống, không khẳng định có xâm nhập. Không xuất mật khẩu, mã OTP, token hoặc khóa bí mật.'],[3],38);$last=$i+1;
+ $bar='<conditionalFormatting sqref="B14:B16"><cfRule type="dataBar" priority="1"><dataBar><cfvo type="num" val="0"/><cfvo type="max"/><color rgb="FF9278D8"/></dataBar></cfRule></conditionalFormatting><conditionalFormatting sqref="B19:B'.max(19,$i-1).'"><cfRule type="dataBar" priority="2"><dataBar><cfvo type="num" val="0"/><cfvo type="max"/><color rgb="FF4BB6A0"/></dataBar></cfRule></conditionalFormatting>';
+ $daily=report_row(1,['SENTINEL / THỐNG KÊ THEO NGÀY'],[1],36).report_row(2,['Tổng hợp theo ngày Việt Nam (UTC+7) · chỉ gồm dữ liệu đã xuất'],[3],30).report_row(3,['Ngày','Tổng sự kiện','Thông thường','Cần kiểm tra','Ưu tiên cao'],array_fill(0,5,2),30);ksort($days);$j=4;foreach($days as $d=>$v)$daily.=report_row($j++,array_merge([$d],$v),[4,8,5,6,7],30);if(!$days)$daily.=report_row($j++,['Không có dữ liệu',0,0,0,0],[4,8,5,6,7]);
+ $sheets=[report_sheet($summary,[44,19,85],$last,5,'',['A1:C1','A2:C2','A3:C3','A4:C4','A'.$last.':C'.$last],$bar),report_sheet($detail,[11,24,22,36,22,36,32,78],$rn-1,4,'A4:H'.max(4,$rn-1),['A1:H1','A2:H2','A3:H3']),report_sheet($daily,[24,24,24,24,24],$j-1,3,'A3:E'.max(3,$j-1),['A1:E1','A2:E2'],'<conditionalFormatting sqref="B4:B'.max(4,$j-1).'"><cfRule type="dataBar" priority="1"><dataBar><cfvo type="num" val="0"/><cfvo type="max"/><color rgb="FF9278D8"/></dataBar></cfRule></conditionalFormatting>')];
+ $files=['[Content_Types].xml'=>'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'.implode('',array_map(fn($n)=>'<Override PartName="/xl/worksheets/sheet'.$n.'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>',[1,2,3])).'</Types>',
+ '_rels/.rels'=>'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+ 'xl/workbook.xml'=>'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView activeTab="0"/></bookViews><sheets><sheet name="Tổng quan" sheetId="1" r:id="rId1"/><sheet name="Nhật ký chi tiết" sheetId="2" r:id="rId2"/><sheet name="Thống kê theo ngày" sheetId="3" r:id="rId3"/></sheets></workbook>',
+ 'xl/_rels/workbook.xml.rels'=>'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'.implode('',array_map(fn($n)=>'<Relationship Id="rId'.$n.'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'.$n.'.xml"/>',[1,2,3])).'<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>', 'xl/styles.xml'=>report_styles()];foreach($sheets as $idx=>$xml)$files['xl/worksheets/sheet'.($idx+1).'.xml']=$xml;return report_zip($files);
+}
+function report_filter_label():string {$parts=[];foreach(['group'=>'Nhóm','search'=>'Tìm kiếm','type'=>'Sự kiện','from'=>'Từ ngày','to'=>'Đến ngày','risk'=>'Mức độ','case'=>'Cảnh báo','event'=>'Sự kiện liên quan'] as $k=>$label){$v=param($k);if($v!=='')$parts[]=$label.': '.(preg_match('/^.{0,120}/us',$v,$m)?$m[0]:'[không hợp lệ]');}return 'Bộ lọc: '.($parts?implode(' | ',$parts):'Toàn bộ nhật ký');}
