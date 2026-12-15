@@ -1,4 +1,4 @@
-# Sentinel V15 — Phát hiện đăng nhập bất thường và bảo vệ tài khoản
+# Sentinel - Phát hiện đăng nhập bất thường và bảo vệ tài khoản
 
 Website PHP và MySQL/MariaDB cho Đề tài 13. Sentinel lưu lịch sử đăng nhập, cảnh báo khi có dấu hiệu bất thường và cho phép người dùng hoặc quản trị viên xử lý theo quyền. Bản này dùng cho thực hành trên **localhost** với tài khoản và dữ liệu mẫu.
 
