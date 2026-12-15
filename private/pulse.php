@@ -67,7 +67,7 @@ function active_signals(PDO $db,array $u,int $now):array {
 function signal_html(PDO $db,array $u,int $now):string {
     require_once __DIR__.'/ui_helpers.php';
     $signals=active_signals($db,$u,$now);
-    if (!$signals) return '';
+    if (!$signals) return owner_banner($db,$u);
     $admin=$u['role']==='admin';
     ob_start();
     foreach ($signals as [$tone,$name,$description,$expires,$alert,$targetId]) {
@@ -79,5 +79,5 @@ function signal_html(PDO $db,array $u,int $now):string {
         <small><?=$tone==='warn'?'Lần sai đầu hết hiệu lực sau':'Còn'?> <strong data-until="<?=$expires?>"></strong> &nbsp;›</small></a>
         <?php
     }
-    return (string)ob_get_clean();
+    return (string)ob_get_clean().owner_banner($db,$u);
 }

@@ -38,11 +38,17 @@ $page=param('page','dashboard');$method=$_SERVER['REQUEST_METHOD'];$error='';$no
 try {
     $db=db();
     if ($page==='live') live_endpoint($db,$method);
+    if ($page==='gate_status') {
+        if($method!=='GET'||isset($_SESSION['uid'])||empty($_SESSION['gate']['nonce'])
+            || !hash_equals($_SESSION['gate']['nonce'],$_SERVER['HTTP_X_SENTINEL_GATE']??'')) live_json(['error'=>'expired'],403);
+        require_once __DIR__.'/private/ui_helpers.php';
+        $status=gate_payload($db);session_write_close(); live_json($status);
+    }
     $ready=installed($db);
 } catch (Throwable $ex) {
     $conn_error=!($ex instanceof PDOException && in_array((int)($ex->errorInfo[1]??0),[1049,1146],true));
 }
-if($page==='live') live_json(['error'=>'unavailable'],503);
+if(in_array($page,['live','gate_status'],true)) live_json(['error'=>'unavailable'],503);
 if (!$ready) {
     $page='setup';
     if ($conn_error) {
@@ -71,8 +77,8 @@ if (!$ready) {
 }
 try{
     // Do not repeat schema probes on every login or form submission.
-    if (empty($cfg['restricted']) && empty($_SESSION['schema12'])) {
-        upgrade_schema($db); $_SESSION['schema12']=true;
+    if (empty($cfg['restricted']) && empty($_SESSION['schema15'])) {
+        upgrade_schema($db); $_SESSION['schema15']=true;
     }
     load_policy($db);
 }catch(Throwable $ex){error_log('Sentinel upgrade: '.$ex->getMessage());http_response_code(503);exit('Không thể cập nhật cấu trúc dữ liệu. Kiểm tra quyền CREATE TABLE của MySQL. Dữ liệu cũ không bị xóa.');}
@@ -90,7 +96,7 @@ if($method==='POST'){
  try{
  if ($action==='admin_verify' || $action==='admin_end' || in_array($action,PRIVILEGED,true)) {
      if (!$u || $u['role']!=='admin') { http_response_code(403);exit('Không có quyền.'); }
-     $back=in_array($page,['logs','policy','users'],true)?$page:'admin';
+     $back=in_array($page,['logs','policy','users','support'],true)?$page:'admin';
      if ($action==='admin_end' || $action==='admin_verify') {
          unset($_SESSION['elevated']);
          if ($action==='admin_verify' && !verify_admin($db,$u,inp('current_password'),inp('factor'))) {
@@ -106,18 +112,37 @@ if($method==='POST'){
          flash('Cần xác nhận lại quyền quản trị. Thao tác chưa được thực hiện.','danger');go($back);
      }
  }
- if(in_array($action,['download_csv','download_excel'],true)){
+ if($action==='support_submit'&&!$u) support_submit($db);
+ elseif($action==='support_decide'&&$u) support_decide($db,$u);
+ elseif($action==='support_finish'&&!$u) support_finish($db);
+ elseif(in_array($action,['download_csv','download_excel'],true)){
      $page=$action==='download_excel'?'export_xlsx':'export';
  }
  elseif($action==='contain'){
      $id=(int)inp('id');
      if (contain_account($db,$u,$id,inp('reason'),inp('snapshot'))) {
-         flash('Đã tạm khóa và thu hồi mọi phiên của tài khoản.');
+         flash('Đã tạm khóa và thu hồi mọi phiên của tài khoản. Đã gửi thông báo bảo mật cho chủ tài khoản.');
      } else flash('Không thể áp dụng. Kiểm tra tài khoản và lý do.','danger');
      header('Location: '.href('users',['id'=>$id]),true,303);exit;
  }
  elseif(v8_action($db,$u,$action)){}
- elseif($action==='login'&&!$u){[$ok,$error,$code]=login($db,inp('username'),inp('password'));if($ok){$auth=current_user($db);go($auth['role']==='admin'?'admin':'account');}http_response_code($code);$page='login';}
+ elseif($action==='login'&&!$u){
+    $name=strtolower(trim(inp('username')));
+    if(isset($_SESSION['gate'])){
+        $prior=gate_status($db);
+        if(($prior['name']??'')!==$name||!in_array($prior['state']??'',['wait','pending','open_pending','code','email'],true))unset($_SESSION['gate']);
+    }
+    $result=login($db,$name,inp('password'));
+    [$ok,$error,$code]=$result;
+    if($ok){$auth=current_user($db);go($auth['role']==='admin'?'admin':'account');}
+    $hint=login_hint($name,$code,time(),$cfg+['retry'=>$result[3]??1]);
+    if($hint!==null){
+        watch_login($name,$hint,$result[4]??null);
+        $error='';
+        $retryName=username_ok($name)?$name:'';
+    }
+    http_response_code($code);$page='login';
+ }
  elseif($action==='register'&&!$u){$page='register';$name=strtolower(trim(inp('username')));$display=trim(inp('display_name'));$pw=inp('password');if(!action_limit($db,'register:ip:'.client_ip(),10,600)){$error='Quá nhiều yêu cầu. Thử lại sau.';http_response_code(429);}elseif(!username_ok($name)||$display===''||strlen($display)>240||!preg_match('/^.{1,80}$/us',$display)||!password_ok($pw)||$pw!==inp('confirm')){$error='Kiểm tra tên (3–32 ký tự a-z, 0-9, _), họ tên và xác nhận. '.password_hint();}else{try{$db->beginTransaction();q($db,'INSERT INTO users(username,display_name,password_hash,created_at) VALUES(?,?,?,?)',[$name,$display,secure_password($pw),time()]);$new=['id'=>$db->lastInsertId(),'username'=>$name];event($db,'REGISTER',$new,$name,'Đăng ký tài khoản');$db->commit();flash('Tạo tài khoản thành công. Hãy đăng nhập.');go('login');}catch(PDOException $ex){if($db->inTransaction())$db->rollBack();if($ex->getCode()==='23000')$error='Tên đăng nhập không khả dụng.';else throw $ex;}}}
  elseif(!$u){go('login');}
  elseif($action==='logout'){try{q($db,'UPDATE sessions SET revoked_at=? WHERE id=? AND user_id=?',[time(),(int)($_SESSION['sid']??0),$u['id']]);event($db,'LOGOUT',$u,'','Kết thúc phiên');}finally{reset_auth();go('login');}}
@@ -149,9 +174,22 @@ if($method==='POST'){
   $db->beginTransaction();try{assert_admin_write($db,$u);
   if($action==='create_user'){q($db,'INSERT INTO users(username,display_name,password_hash,created_at) VALUES(?,?,?,?)',[$username,$name,secure_password($pw),time()]);$target=['id'=>$db->lastInsertId(),'username'=>$username];$type='CREATE_USER';}
   else{$target=one($db,"SELECT * FROM users WHERE id=? AND role='user' FOR UPDATE",[(int)inp('id')]);if(!$target){$db->rollBack();flash('Chỉ quản lý tài khoản người dùng.','danger');go('users');}verify_target($target);if($action==='edit_user'){q($db,'UPDATE users SET display_name=? WHERE id=?',[$name,$target['id']]);$type='EDIT';}else{q($db,'UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?',[secure_password($pw),$target['id']]);revoke_all_rows($db,(int)$target['id']);$type='RESET_PASSWORD';}}
-  audit_admin($db,$u,$type,(int)$target['id'],'Quản lý tài khoản',state_snapshot($target),state_snapshot(one($db,'SELECT * FROM users WHERE id=?',[$target['id']])));event($db,$type,$target,'','Thực hiện bởi quản trị '.$u['username']);$db->commit();flash('Đã cập nhật tài khoản.');go('users');
+  audit_admin($db,$u,$type,(int)$target['id'],'Quản lý tài khoản',state_snapshot($target),state_snapshot(one($db,'SELECT * FROM users WHERE id=?',[$target['id']])));$eid=event($db,$type,$target,'',owner_text($type)?:'Quản trị viên đã cập nhật tài khoản.');$db->commit();
+  if($type==='RESET_PASSWORD')notify_security($target,$type,$eid,time(),null);
+  flash('Đã cập nhật tài khoản.');go('users');
   }catch(PDOException $ex){if($db->inTransaction())$db->rollBack();if($ex->getCode()==='23000'){flash('Tên đăng nhập không khả dụng.','danger');go('users');}throw $ex;}}
- elseif(in_array($action,['unlock','disable','enable','manual_lock','permanent_lock','admin_revoke'],true)){if($u['role']!=='admin'){http_response_code(403);exit('Không có quyền.');}$id=(int)inp('id');$reason=trim(inp('reason'));if(!preg_match('/^.{3,180}$/us',$reason)){flash('Cần nhập lý do từ 3 đến 180 ký tự.','danger');go('users');}$db->beginTransaction();try{assert_admin_write($db,$u);$target=one($db,'SELECT * FROM users WHERE id=? FOR UPDATE',[$id]);if(!$target||$target['role']==='admin'){ $db->rollBack();flash('Không thể thay đổi tài khoản quản trị.','danger');go('users');}verify_target($target);if($action==='unlock'){q($db,"UPDATE users SET failed_count=0,first_failure=0,locked_until=0,permanent_locked=0,lock_reason='' WHERE id=?",[$id]);$type='UNLOCK';}elseif($action==='manual_lock'){ $minutes=(int)inp('minutes');if(!in_array($minutes,[5,15,60,1440],true)||!$target['enabled']||!empty($target['permanent_locked'])){$db->rollBack();flash('Trạng thái hoặc thời gian không hợp lệ.','danger');go('users');}q($db,'UPDATE users SET locked_until=?,lock_reason=? WHERE id=?',[time()+60*$minutes,$reason,$id]);$type='MANUAL_LOCK';}elseif($action==='admin_revoke'){revoke_all_rows($db,$id);q($db,'UPDATE users SET session_version=session_version+1 WHERE id=?',[$id]);$type='SESSION_REVOKE';}elseif($action==='permanent_lock'){q($db,'UPDATE users SET permanent_locked=1,lock_reason=?,session_version=session_version+1 WHERE id=?',[$reason,$id]);$type='PERMANENT_LOCK';}else{q($db,'UPDATE users SET enabled=?,session_version=session_version+1,lock_reason=CASE WHEN ?=0 THEN ? ELSE lock_reason END WHERE id=?',[$action==='enable'?1:0,$action==='enable'?1:0,$reason,$id]);$type=strtoupper($action);}if(in_array($action,['permanent_lock','disable'],true))revoke_all_rows($db,$id);audit_admin($db,$u,$type,$id,$reason,state_snapshot($target),state_snapshot(one($db,'SELECT * FROM users WHERE id=?',[$id])));$eid=event($db,$type,$target,'','Quản trị '.$u['username'].': '.$reason);if(in_array($type,['MANUAL_LOCK','PERMANENT_LOCK','DISABLE'],true)){ $after=one($db,'SELECT locked_until FROM users WHERE id=?',[$id]);context_event($db,$eid,$type,time(),time(),$type==='MANUAL_LOCK'?'Chặn phiên mới; giữ phiên hợp lệ':'Chặn truy cập; thu hồi phiên cũ',$type==='MANUAL_LOCK'?(int)$after['locked_until']:null);}$db->commit();flash('Đã cập nhật tài khoản '.$target['username'].'.');header('Location: '.href('users',['id'=>$id]),true,303);exit;}catch(Throwable $ex){if($db->inTransaction())$db->rollBack();throw $ex;}}
+ elseif(in_array($action,['unlock','disable','enable','manual_lock','permanent_lock','admin_revoke'],true)){if($u['role']!=='admin'){http_response_code(403);exit('Không có quyền.');}$id=(int)inp('id');$reason=trim(inp('reason'));if(!preg_match('/^.{3,180}$/us',$reason)){flash('Cần nhập lý do từ 3 đến 180 ký tự.','danger');go('users');}$db->beginTransaction();try{assert_admin_write($db,$u);$target=one($db,'SELECT * FROM users WHERE id=? FOR UPDATE',[$id]);if(!$target||$target['role']==='admin'){ $db->rollBack();flash('Không thể thay đổi tài khoản quản trị.','danger');go('users');}verify_target($target);if($action==='unlock'){q($db,"UPDATE users SET failed_count=0,first_failure=0,locked_until=0,permanent_locked=0,lock_reason='' WHERE id=?",[$id]);$type='UNLOCK';}elseif($action==='manual_lock'){ $minutes=(int)inp('minutes');if(!in_array($minutes,[5,15,60,1440],true)||!$target['enabled']||!empty($target['permanent_locked'])){$db->rollBack();flash('Trạng thái hoặc thời gian không hợp lệ.','danger');go('users');}q($db,'UPDATE users SET locked_until=?,lock_reason=? WHERE id=?',[time()+60*$minutes,$reason,$id]);$type='MANUAL_LOCK';}elseif($action==='admin_revoke'){revoke_all_rows($db,$id);q($db,'UPDATE users SET session_version=session_version+1 WHERE id=?',[$id]);$type='ADMIN_REVOKE';}elseif($action==='permanent_lock'){q($db,'UPDATE users SET permanent_locked=1,lock_reason=?,session_version=session_version+1 WHERE id=?',[$reason,$id]);$type='PERMANENT_LOCK';}else{q($db,'UPDATE users SET enabled=?,session_version=session_version+1,lock_reason=CASE WHEN ?=0 THEN ? ELSE lock_reason END WHERE id=?',[$action==='enable'?1:0,$action==='enable'?1:0,$reason,$id]);$type=strtoupper($action);}if(in_array($action,['permanent_lock','disable'],true))revoke_all_rows($db,$id);audit_admin($db,$u,$type,$id,$reason,state_snapshot($target),state_snapshot(one($db,'SELECT * FROM users WHERE id=?',[$id])));
+ $at=time();
+ $until=$type==='MANUAL_LOCK'?(int)one($db,'SELECT locked_until FROM users WHERE id=?',[$id])['locked_until']:null;
+ $summary=owner_text($type,$until);
+ $eid=event($db,$type,$target,'',$summary,$at);
+ context_event($db,$eid,$type,$at,$at,EVENT_LABELS[$type],$until);
+ if($action==='unlock'&&support_available($db)){
+     q($db,"UPDATE support_requests SET status='unlocked',decided_at=?,expires_at=?,supplied_name='',email_hint='' WHERE user_id=? AND status='pending' AND kind='unlock' AND expires_at>?",[$at,$at+86400,$id,$at]);
+ }
+ $db->commit();
+ notify_security($target,$type,$eid,$at,$until);
+ flash(EVENT_LABELS[$type].' · '.$target['username'].'. Đã lưu nhật ký và thông báo cho chủ tài khoản.');header('Location: '.href('users',['id'=>$id]),true,303);exit;}catch(Throwable $ex){if($db->inTransaction())$db->rollBack();throw $ex;}}
  else {http_response_code(400);exit('Thao tác không hợp lệ.');}
  }catch(DecisionChanged $ex){
     if($db->inTransaction())$db->rollBack();
@@ -161,7 +199,7 @@ if($method==='POST'){
     header('Location: '.href($dest,['id'=>(int)inp('id')]),true,303);exit;
  }catch(Throwable $ex){if($db->inTransaction())$db->rollBack();error_log('Sentinel action failed: '.get_class($ex).' code '.(string)$ex->getCode());$error='Hệ thống chưa thể xử lý. Thử lại hoặc kiểm tra MySQL.';http_response_code(500);}
 }
-if(!$u&&!in_array($page,['login','register','forgot','reset'],true))go('login');if($u&&in_array($page,['login','register','setup'],true))go();if($u&&in_array($page,['forgot','reset'],true)){flash('Bạn đang đăng nhập. Để dùng liên kết khôi phục, hãy đăng xuất rồi mở lại thư.','info');go('profile');}if($u&&$page==='dashboard')go($u['role']==='admin'?'admin':'account');if($u&&(in_array($page,['users','admin','audit','lab'],true)&&$u['role']!=='admin'||$page==='account'&&$u['role']!=='user')){http_response_code(403);$page='forbidden';}
+if(!$u&&!in_array($page,['login','register','forgot','reset','restore'],true))go('login');if($u&&in_array($page,['login','register','setup'],true))go();if($u&&in_array($page,['forgot','reset','restore'],true)){flash('Bạn đang đăng nhập. Để dùng liên kết khôi phục, hãy đăng xuất rồi mở lại thư.','info');go('profile');}if($u&&$page==='dashboard')go($u['role']==='admin'?'admin':'account');if($u&&(in_array($page,['users','admin','audit','lab','support'],true)&&$u['role']!=='admin'||$page==='account'&&$u['role']!=='user')){http_response_code(403);$page='forbidden';}
 if(in_array($page,['export','export_xlsx'],true)&&$u&&$u['role']!=='admin'){http_response_code(403);$page='forbidden';}
 if(in_array($page,['export','export_xlsx'],true)&&$u){
  if($method!=='POST'||!in_array($action??'',['download_excel','download_csv'],true)||!admin_verified($u)||$error!==''){

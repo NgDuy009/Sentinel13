@@ -24,7 +24,7 @@ try {
     $created=true;
     $rights=[
         'SELECT, INSERT'=>['events','admin_audit_logs','alert_reads'],
-        'SELECT, INSERT, UPDATE'=>['users','event_context','event_reviews','security_settings','rate_limits','action_limits','known_clients','sessions','password_reset_tokens'],
+        'SELECT, INSERT, UPDATE'=>['users','event_context','event_reviews','security_settings','rate_limits','action_limits','known_clients','sessions','password_reset_tokens','support_requests'],
         'SELECT, INSERT, UPDATE, DELETE'=>['account_mfa'],
     ];
     foreach ($rights as $grant=>$tables) foreach ($tables as $table) {

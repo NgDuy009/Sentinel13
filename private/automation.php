@@ -19,10 +19,10 @@ function notify_security(array $u,string $type,int $eventId,int $at,?int $until)
         || ($cfg['mail_mode']??'disabled')==='disabled') return false;
     $reason=match($type) {
         'PRELOCK'=>'Có nhiều lần sai mật khẩu. Tài khoản sắp đạt ngưỡng tạm khóa.',
-        'CONTAIN'=>'Tài khoản được tạm khóa và các phiên cũ đã bị thu hồi. Đăng nhập lại sau '.stamp($until).'.',
+        'CONTAIN'=>'Quản trị viên đã khóa khẩn cấp và thu hồi các phiên. Đăng nhập lại sau '.stamp($until).'.',
         'LOCK'=>'Tạm khóa đăng nhập mới đến '.stamp($until).'.',
         'MFA_PAUSE'=>'Tạm dừng xác minh bước hai đến '.stamp($until).'.',
-        default=>'',
+        default=>owner_text($type,$until),
     };
     if ($reason==='') return false;
     try {

@@ -41,9 +41,9 @@
     document.querySelectorAll('[data-live-count]').forEach(el => { el.textContent = String(n); el.hidden = n === 0; });
     document.querySelectorAll('.notify-link').forEach(el => {
       el.classList.toggle('has-unread', n > 0); el.classList.toggle('is-clear', n === 0);
-      el.setAttribute('aria-label', n ? `${n} cảnh báo chưa đọc` : 'Không có cảnh báo chưa đọc');
+      el.setAttribute('aria-label', n ? `${n} thông báo chưa đọc` : 'Không có thông báo chưa đọc');
     });
-    if (n > unread) showToast(`Có ${n} cảnh báo chưa đọc. Mở chuông để kiểm tra.`);
+    if (n > unread) showToast(`Có ${n} thông báo chưa đọc. Mở chuông để kiểm tra.`);
     unread = n;
   }
   function applyFragment(html, revision) {
@@ -86,7 +86,12 @@
       const template=document.createElement('template');
       template.innerHTML=html;
       if (template.content.querySelector('script,iframe,object,embed,base,meta,link,form')) throw new Error('Invalid signals');
+      const last = signals.querySelector('[data-update-id]')?.dataset.updateId || '0';
       signals.replaceChildren(template.content);
+      const change = signals.querySelector('[data-update-id]');
+      if (change && Number(change.dataset.updateId) > Number(last)) {
+        showToast('Quản trị viên · ' + change.querySelector('.operator-copy b').textContent);
+      }
       signals.dataset.last=html;
     }
     window.sentinelUpdateCountdowns();
@@ -158,6 +163,11 @@
       waiting=false;
       if (!data.unchanged) {
         updateCounts(data.unread);
+        const queue=document.querySelector('[data-support-count]');
+        if(queue&&Number.isSafeInteger(data.support)){
+          if(data.support>Number(queue.textContent))showToast('Có yêu cầu hỗ trợ truy cập mới.');
+          queue.textContent=String(data.support);queue.hidden=!data.support;
+        }
         showSignals(data.signals);
       }
       if (!repeat) stamp=data.stamp||'';

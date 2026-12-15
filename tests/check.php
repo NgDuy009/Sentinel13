@@ -91,5 +91,7 @@ try{
  q($db,'UPDATE sessions SET revoked_at=? WHERE id=?',[time(),$issued['id']]);check('V10 polling refuses revoked session',current_user($db,false)===null);reset_auth();
  require __DIR__.'/automation_suite.php';
  require __DIR__.'/response_suite.php';
+ require __DIR__.'/feedback_suite.php';
+ require __DIR__.'/support_suite.php';
 }catch(Throwable $ex){$result[]='ERROR | '.$ex->getMessage();$fail++;}finally{if(is_file($cfg['mfa_key_path']))unlink($cfg['mfa_key_path']);if($created && preg_match('/^sentinel_test_[a-f0-9]{12}$/D',$cfg['database'])){try{db(false)->exec('DROP DATABASE IF EXISTS `'.$cfg['database'].'`');}catch(Throwable $ex){$result[]='CLEANUP ERROR | '.$cfg['database'];$fail++;}}}
 echo implode(PHP_EOL,$result).PHP_EOL;echo max(0,$n-$fail).'/'.$n.' passed; '.($fail?'FAILED':'ALL CHECKS PASSED').PHP_EOL;exit($fail?1:0);

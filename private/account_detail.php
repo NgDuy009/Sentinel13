@@ -6,7 +6,8 @@ $r=$id?one($db,'SELECT id,role,username,display_name,email_verified_at,enabled,p
 <a class="back" href="<?=linkto('users')?>">← Tất cả tài khoản</a>
 <?php if(!$r):?><div class="notice info">Không tìm thấy tài khoản.</div><?php return;endif;
 $state=account_status($r);
-$fail=visible_failure_counts($db,[$r],time())[$id]??0;
+$evidence=lock_evidence_counts($db,[$r],time())[$id]??0;
+$fail=$evidence?: (visible_failure_counts($db,[$r],time())[$id]??0);
 $sessions=live_sessions($db,$r);
 $hasMfa=(bool)one($db,'SELECT user_id FROM account_mfa WHERE user_id=?',[$id]);
 $latest=q($db,'SELECT * FROM events WHERE user_id=? ORDER BY id DESC LIMIT 6',[$id])->fetchAll();
@@ -19,7 +20,7 @@ $subject=static function()use($id,$snapshot):void{?>
 <?php if($state!=='active'&&$r['lock_reason']):?><div class="notice info"><?=e($r['lock_reason'])?></div><?php endif;?>
 <div class="facts panel">
 <div><small>Phiên hoạt động</small><b><?=count($sessions)?></b></div>
-<div><small>Sai trong <?=e(seconds_label($cfg['failure_window']))?></small><b><?=$fail?> / <?=$cfg['lock_after']?></b></div>
+<div><small><?=$evidence?'Lần sai gây khóa':'Sai trong '.e(seconds_label($cfg['failure_window']))?></small><b><?=$fail?> / <?=$evidence?:$cfg['lock_after']?></b></div>
 <div><small>Xác thực hai bước</small><b><?=$hasMfa?'Đã bật':'Chưa bật'?></b></div>
 <div><small>Đăng nhập gần nhất</small><b><?=e(stamp($r['last_login']))?></b></div>
 </div>
@@ -56,4 +57,17 @@ else $actions['enable']=['Kích hoạt lại','Các trạng thái khóa riêng v
 <label>Mật khẩu mới<input name="new_password" type="password" required maxlength="256" autocomplete="new-password"><small><?=e(password_hint())?></small></label><button class="btn secondary">Đặt lại mật khẩu</button></form></details>
 </div></article>
 <?php endif;else:?><a class="btn secondary" href="<?=linkto('security')?>">Bảo mật cá nhân →</a><?php endif;?>
+<?php if($r['role']==='user'):
+$sent=one($db,"SELECT events.*, ar.read_at, er.reviewed_at FROM events
+    LEFT JOIN alert_reads ar ON ar.event_id=events.id AND ar.audience='user'
+    LEFT JOIN event_reviews er ON er.event_id=events.id AND er.audience='user'
+    WHERE events.user_id=? AND events.event_type IN ".notice_types_sql(OWNER_INBOX)." ORDER BY events.id DESC LIMIT 1",[$id]);
+if($sent):$seen=$sent['read_at']??$sent['reviewed_at'];?>
+<div class="operator-banner sent">
+  <span class="operator-icon"><?=ui_icon('mail')?></span>
+  <span class="operator-copy"><small>Thông báo gần nhất cho chủ tài khoản · <?=e(stamp($sent['created_at']))?></small>
+    <b><?=e(EVENT_LABELS[$sent['event_type']])?></b><span><?=e(event_text($sent,false))?></span></span>
+  <span class="pill <?=$seen?'success':'info'?>"><?=$seen?'Đã đọc':'Chưa đọc'?></span>
+</div>
+<?php endif;endif;?>
 <article class="panel"><div class="panel-head"><h2>Hoạt động gần đây</h2><a href="<?=linkto('logs',['owner'=>$id])?>">Xem toàn bộ →</a></div><?php show_events($latest);?></article>

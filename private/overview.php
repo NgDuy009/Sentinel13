@@ -47,9 +47,10 @@ $items=notification_rows($db,$u,'open',3);
 <article class="panel queue"><div class="panel-head"><h2>Ưu tiên xử lý <span class="subcount"><?=$pending?></span></h2><a href="<?=linkto('alerts',['filter'=>'open'])?>">Xem tất cả →</a></div>
 <?php foreach($items as $r):$level=risk_level($r['event_type']);?>
 <a class="queue-item" href="<?=linkto('alerts',['id'=>$r['id']])?>"><span class="signal <?=$level?>"><?=ui_icon('warning')?></span>
-<div><b><?=e(EVENT_LABELS[$r['event_type']])?></b><small><?=e($r['username'])?> · <?=e(date('d/m H:i',(int)$r['created_at']))?></small></div>
+<div><b><?=e(EVENT_LABELS[$r['event_type']])?></b><small><?=e($r['username'])?> · <?=$r['review_status']==='investigating'?'Đang kiểm tra · ':''?><?=e(date('d/m H:i',(int)$r['created_at']))?></small></div>
 <span class="pill <?=$level==='high'?'danger':'warn'?>"><?=$level==='high'?'Cao':'Vừa'?></span><span>›</span></a>
 <?php endforeach;if(!$items):?><div class="no-alert"><?=ui_icon('check')?> Không có cảnh báo đang mở.</div><?php endif;?>
+<div class="queue-links"><a href="<?=linkto('alerts',['filter'=>'investigating'])?>">Đang kiểm tra</a><a href="<?=linkto('alerts',['filter'=>'closed'])?>">Đã xử lý →</a></div>
 </article>
 </div><article class="panel"><div class="panel-head"><h2>Sự kiện gần đây</h2><a href="<?=linkto('logs')?>">Mở nhật ký →</a></div><?php show_events($rows);?></article>
 <?php if($cfg['username']==='root'):?><article class="panel"><h2>Quyền kết nối MySQL</h2><p class="muted">Ứng dụng đang dùng tài khoản root của XAMPP. Sau khi sao lưu, chạy <b>GIOI_HAN_MYSQL.bat</b> trên máy chủ để cấp tài khoản riêng cho website.</p></article><?php endif;?>

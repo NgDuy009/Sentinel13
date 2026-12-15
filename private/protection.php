@@ -96,7 +96,7 @@ function detect_sources(PDO $db,array $u,int $now,int $start): void {
     context_event($db,$id,'MULTI_SOURCE',$start,$now,'Cảnh báo sớm. Chỉ khóa nếu đạt ngưỡng số lần sai.',null,array_column($rows,'id'));
 }
 
-const PRIVILEGED = ['contain','create_user','edit_user','reset_password','unlock','disable','enable','manual_lock',
+const PRIVILEGED = ['support_decide','contain','create_user','edit_user','reset_password','unlock','disable','enable','manual_lock',
     'permanent_lock','admin_revoke','policy_save','download_csv','download_excel'];
 
 function admin_verified(array $u): bool {

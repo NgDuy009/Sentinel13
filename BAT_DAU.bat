@@ -5,5 +5,10 @@ cd /d "%~dp0"
 set "PHP=php"
 if exist "C:\xampp\php\php.exe" set "PHP=C:\xampp\php\php.exe"
 if exist "%~dp0..\..\php\php.exe" set "PHP=%~dp0..\..\php\php.exe"
+"%PHP%" tools\support_install.php
+if errorlevel 1 (
+  pause
+  exit /b 1
+)
 "%PHP%" tools\preflight.php --open
 if errorlevel 1 pause

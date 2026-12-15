@@ -2,12 +2,13 @@
 if(!defined('SENTINEL'))exit;
 // Live responses are authenticated, role-scoped, read-only and never extend idle expiry.
 function live_view_allowed(string $view,array $u):bool {
- return in_array($view,['logs','alerts','devices'],true)||($u['role']==='admin'&&in_array($view,['admin','users','audit'],true))||($u['role']==='user'&&$view==='account');
+ return in_array($view,['logs','alerts','devices'],true)||($u['role']==='admin'&&in_array($view,['admin','users','support','audit'],true))||($u['role']==='user'&&$view==='account');
 }
 function notification_summary(PDO $db,array $u):array {
  [$w,$a]=alert_where($u);$aud=$u['role'];
  $closed=$aud==='admin'?"'resolved','false_positive','recognized'":"'resolved','false_positive','recognized','suspect'";
- $r=one($db,"SELECT COUNT(*) AS total,COALESCE(SUM(CASE WHEN ar.event_id IS NULL AND er.event_id IS NULL THEN 1 ELSE 0 END),0) AS unread,COALESCE(SUM(CASE WHEN er.status IS NULL OR er.status NOT IN ($closed) THEN 1 ELSE 0 END),0) AS pending FROM events LEFT JOIN event_reviews er ON er.event_id=events.id AND er.audience=? LEFT JOIN alert_reads ar ON ar.event_id=events.id AND ar.audience=? WHERE $w",array_merge([$aud,$aud],$a));
+ $actionable=$aud==='admin'?'1=1':'events.event_type NOT IN '.notice_types_sql(OWNER_INFO);
+ $r=one($db,"SELECT COUNT(*) AS total,COALESCE(SUM(CASE WHEN ar.event_id IS NULL AND er.event_id IS NULL THEN 1 ELSE 0 END),0) AS unread,COALESCE(SUM(CASE WHEN $actionable AND (er.status IS NULL OR er.status NOT IN ($closed)) THEN 1 ELSE 0 END),0) AS pending FROM events LEFT JOIN event_reviews er ON er.event_id=events.id AND er.audience=? LEFT JOIN alert_reads ar ON ar.event_id=events.id AND ar.audience=? WHERE $w",array_merge([$aud,$aud],$a));
  return ['total'=>(int)$r['total'],'unread'=>(int)$r['unread'],'open'=>(int)$r['pending']];
 }
 function account_filter(string $search,string $state,int $now):array {
@@ -49,7 +50,7 @@ function live_endpoint(PDO $db,string $method):void {
             $db->rollBack();session_write_close();live_json(['error'=>'expired'],401);
         }
         $view=param('view');$allowed=live_view_allowed($view,$u);
-        if ((!$allowed&&in_array($view,['admin','users','audit','account'],true)) || ($view==='lab'&&$u['role']!=='admin')) {
+        if ((!$allowed&&in_array($view,['admin','users','support','audit','account'],true)) || ($view==='lab'&&$u['role']!=='admin')) {
             $db->rollBack();session_write_close();live_json(['error'=>'forbidden'],403);
         }
         $auth=hash('sha256',$_SESSION['csrf']);
@@ -63,6 +64,7 @@ function live_endpoint(PDO $db,string $method):void {
         if (hash_equals($tag,param('stamp'))) {
             $db->commit(); live_json($out+['unchanged'=>true]);
         }
+        if($u['role']==='admin')$out['support']=support_count($db);
         $summary=notification_summary($db,$u);
         $out+=['unread'=>$summary['unread'],'open'=>$summary['open'],'signals'=>signal_html($db,$u,$now)];
         if ($allowed) {

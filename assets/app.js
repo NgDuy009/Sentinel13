@@ -8,3 +8,32 @@ window.sentinelNow=()=>Math.floor(clockOrigin+(performance.now()-clockSince)/100
 window.sentinelSetClock=seconds=>{clockOrigin=Number(seconds);clockSince=performance.now();update();};
 function update(){document.querySelectorAll('[data-until]').forEach(el=>{const n=Math.max(0,Number(el.dataset.until)-window.sentinelNow());el.textContent=n?`${String(Math.floor(n/60)).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`:'Hết hạn';});}window.sentinelUpdateCountdowns=update;update();if(document.querySelector('[data-live-auth]'))setInterval(()=>{if(!document.hidden)update();},1000);
 document.addEventListener('submit',e=>{const f=e.target;if(f.matches('form[data-confirm]')&&!confirm(f.dataset.confirm))e.preventDefault();});
+
+// Account decisions are refreshed separately from source rate limiting.
+(() => {
+  const card = document.querySelector('.gate-form > .gate-feedback');
+  const input = document.querySelector('.gate-form [name=username]');
+  if (!card || !input) return;
+  const name = input.value.toLowerCase();
+  if (!card.classList.contains('tone-limit')) {
+    input.addEventListener('input', () => { card.hidden = input.value.trim().toLowerCase() !== name; });
+  }
+  if (!card.classList.contains('tone-limit')) return;
+  const target = card.querySelector('[data-until]');
+  if (!target) return;
+  const timer = setInterval(() => {
+    update();
+    if (Number(target.dataset.until) <= window.sentinelNow()) {
+      clearInterval(timer);
+      card.textContent = 'Bạn có thể thử lại.';
+      card.setAttribute('role','status');
+    }
+  }, 1000);
+})();
+const handoff=document.querySelector('[data-handoff]');
+if(handoff){
+  const dismiss=()=>{handoff.replaceChildren();handoff.remove()};
+  handoff.querySelector('button').onclick=dismiss;
+  addEventListener('pagehide',dismiss,{once:true});
+  setTimeout(dismiss,60000);
+}

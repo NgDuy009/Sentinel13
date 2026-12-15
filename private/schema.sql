@@ -67,3 +67,15 @@ CREATE TABLE IF NOT EXISTS alert_reads (
  PRIMARY KEY(event_id,audience), CONSTRAINT fk_read_event FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,
  CONSTRAINT fk_read_user FOREIGN KEY(read_by) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS support_requests (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ ref CHAR(12) NOT NULL UNIQUE, user_id BIGINT UNSIGNED NULL,
+ kind VARCHAR(12) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'pending',
+ supplied_name VARCHAR(80) NOT NULL, email_hint VARCHAR(190) NOT NULL DEFAULT '',
+ email_match TINYINT NOT NULL DEFAULT 0, profile_hash CHAR(64) NOT NULL,
+ created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, decided_at BIGINT NULL,
+ reset_hash CHAR(64) NULL UNIQUE, lock_marker BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ INDEX ix_support_queue(status,expires_at), INDEX ix_support_owner(user_id,status),
+ CONSTRAINT fk_support_owner FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -15,7 +15,10 @@ function state_snapshot(array $u):array{return array_intersect_key($u,array_flip
 function context_event(PDO $db,int $id,string $rule,int $start,int $end,string $action,?int $until=null,array $ids=[]):void {q($db,'INSERT INTO event_context(event_id,rule_code,window_start,window_end,decision,expires_at,evidence_ids) VALUES(?,?,?,?,?,?,?)',[$id,$rule,$start,$end,$action,$until,json_encode(array_map('intval',$ids),JSON_THROW_ON_ERROR)]);}
 function evidence_ids(PDO $db,string $sql,array $params):array{return array_map('intval',q($db,$sql,$params)->fetchAll(PDO::FETCH_COLUMN));}
 function alert_evidence(PDO $db,array $r):array { $ctx=one($db,'SELECT * FROM event_context WHERE event_id=?',[$r['id']]);$ids=[$r['id']];if($ctx){$ids=array_merge($ids,json_decode($ctx['evidence_ids'],true)?:[]);if($ctx['rule_code']==='ACCOUNT_LOCK'&&$r['user_id'])$ids=array_merge($ids,evidence_ids($db,"SELECT e.id FROM events e WHERE e.user_id=? AND e.id>? AND e.event_type='BLOCKED' AND e.created_at>=? AND e.created_at<? AND NOT EXISTS (SELECT 1 FROM events t WHERE t.user_id=e.user_id AND t.id>? AND t.id<e.id AND t.event_type IN ('UNLOCK','LOCK','SUCCESS','CONTAIN','MANUAL_LOCK','DISABLE','PERMANENT_LOCK')) ORDER BY e.id LIMIT 200",[$r['user_id'],$r['id'],$ctx['window_end'],$ctx['expires_at'],$r['id']]));if(in_array($ctx['rule_code'],['IP_RATE','MULTI_ACCOUNT'],true)&&$ctx['expires_at'])$ids=array_merge($ids,evidence_ids($db,"SELECT id FROM events WHERE ip=? AND event_type='RATE_BLOCK' AND created_at>=? AND created_at<? ORDER BY id LIMIT 200",[$r['ip'],$ctx['window_start'],$ctx['expires_at']]));}return [$ctx,array_values(array_unique($ids))];}
-function update_alert(PDO $db,array $u,int $id,string $state,string $note='',?string $snapshot=null):bool {[$w,$args]=alert_where($u);$r=one($db,'SELECT * FROM events WHERE id=? AND '.$w,array_merge([$id],$args));if(!$r)return false;$valid=$u['role']==='admin'?['new','investigating','resolved','false_positive']:['recognized','suspect'];if(!in_array($state,$valid,true)||!preg_match('/^.{0,240}$/us',$note))return false;if($u['role']==='admin'&&in_array($state,['resolved','false_positive'],true)&&trim($note)==='')return false;$now=time();$done=in_array($state,['resolved','false_positive','recognized'],true)?$now:null;$db->beginTransaction();try{if (PHP_SAPI!=='cli' && !session_is_live($db,$u)) throw new DecisionChanged();
+function update_alert(PDO $db,array $u,int $id,string $state,string $note='',?string $snapshot=null):bool {[$w,$args]=alert_where($u);$r=one($db,'SELECT * FROM events WHERE id=? AND '.$w,array_merge([$id],$args));if(!$r||in_array($r['event_type'],OWNER_INFO,true))return false;$valid=$u['role']==='admin'?['new','investigating','resolved','false_positive']:['recognized','suspect'];if(!in_array($state,$valid,true)||!preg_match('/^.{0,240}$/us',$note))return false;if($u['role']==='admin'&&in_array($state,['resolved','false_positive'],true)&&trim($note)==='')return false;$now=time();$done=in_array($state,['resolved','false_positive','recognized'],true)?$now:null;$db->beginTransaction();try{if (PHP_SAPI!=='cli' && !session_is_live($db,$u)) throw new DecisionChanged();
+// Serialize even the first review, before the per-role row exists.
+if ($r['user_id']) one($db,'SELECT id FROM users WHERE id=? FOR UPDATE',[$r['user_id']]);
+if (!one($db,'SELECT id FROM events WHERE id=? LOCK IN SHARE MODE',[$id])) throw new DecisionChanged();
 $before=one($db,'SELECT status,note,reviewed_at FROM event_reviews WHERE event_id=? AND audience=? FOR UPDATE',[$id,$u['role']]);
 if (($snapshot!==null||PHP_SAPI!=='cli')&&!hash_equals(review_tag($id,$before?:null),$snapshot??'')) throw new DecisionChanged();
 q($db,'INSERT INTO event_reviews(event_id,audience,reviewed_by,reviewed_at,status,note) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE reviewed_by=VALUES(reviewed_by),reviewed_at=VALUES(reviewed_at),status=VALUES(status),note=VALUES(note)',[$id,$u['role'],$u['id'],$done??$now,$state,$note]);q($db,'INSERT IGNORE INTO alert_reads(event_id,audience,read_by,read_at) VALUES(?,?,?,?)',[$id,$u['role'],$u['id'],$before['reviewed_at']??$now]);if ($u['role']==='user' && $state==='suspect') {
@@ -27,7 +30,15 @@ q($db,'INSERT INTO event_reviews(event_id,audience,reviewed_by,reviewed_at,statu
     }
 }
 inbox_changed($db,$u);
-if($u['role']==='admin')audit_admin($db,$u,'ALERT_'.$state,$r['user_id']?(int)$r['user_id']:null,'Cảnh báo #'.$id,$before??[],['status'=>$state,'note'=>$note]);$db->commit();return true;}catch(Throwable $ex){$db->rollBack();throw $ex;}}
+$notice=null;
+if($u['role']==='admin'){
+    $notice=review_notice($db,$r,$state,$before,$now);
+    audit_admin($db,$u,'ALERT_'.$state,$r['user_id']?(int)$r['user_id']:null,'Cảnh báo #'.$id,$before??[],['status'=>$state,'note'=>$note]);
+}
+$db->commit();
+}catch(Throwable $ex){if($db->inTransaction())$db->rollBack();throw $ex;}
+if ($notice) notify_security(...$notice);
+return true;}
 function email_ok(string $email):bool{return strlen($email)<=190&&filter_var($email,FILTER_VALIDATE_EMAIL)!==false&&!preg_match('/[\r\n]/',$email);}
 function recovery_token():string{return bin2hex(random_bytes(32));}
 function token_ok(string $token):bool{return (bool)preg_match('/^[a-f0-9]{64}$/D',$token);}

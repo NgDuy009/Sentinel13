@@ -4,6 +4,7 @@ function linkto($p,$extra=[]){return e(href($p,$extra));}
 function brand(){return '<a class="brand" href="index.php"><svg width="36" height="40" viewBox="0 0 36 40" fill="none" aria-hidden="true"><path d="M18 2 33 8v11q0 11-15 19Q3 30 3 19V8z" stroke="currentColor" stroke-width="2.8"/><path d="M25 12H15l-4 5 13 5-4 5h-9" stroke="currentColor" stroke-linejoin="round" stroke-width="3"/></svg><span>Sentinel</span></a>';}
 function ui_icon($name){
  $paths=[
+ 'support'=>'<path d="M3 14v-2a9 9 0 1 1 18 0v4q0 5-6 5h-3M3 12h4v6H5a2 2 0 0 1-2-2zm18 0h-4v6h2a2 2 0 0 0 2-2z"/>',
  'mail'=>'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
  'monitor'=>'<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
  'lab'=>'<path d="M8 3h8M10 3v7L3 20q0 1 2 1h14q2 0 2-1l-7-10V3M7 15h10"/>',
@@ -31,14 +32,14 @@ function show_events(array $rows){
  <?php foreach($rows as $r):
  $type=$r['event_type'];$level=risk_level($type);
  $cls=$level==='high'?'danger':($level==='medium'?'warn':(in_array($type,['SUCCESS','ENABLE','UNLOCK','REGISTER'])?'success':'info'));
- $isAlert=in_array($type,ALERT_TYPES)&&($admin||$type!=='SUSPICIOUS');
+ $isAlert=(in_array($type,ALERT_TYPES)&&($admin||$type!=='SUSPICIOUS'))||(!$admin&&in_array($type,OWNER_INFO,true));
  ?>
  <tr class="<?=(int)param('event')===(int)$r['id']?'focused-event':''?>">
  <td><a href="<?=linkto('logs',['event'=>$r['id']])?>"><?=e(date('H:i:s',(int)$r['created_at']))?></a><small class="block muted"><?=e(date('d/m/Y',(int)$r['created_at']))?></small></td>
  <?php if($admin):?><td><?php if($r['user_id']):?><a href="<?=linkto('users',['id'=>$r['user_id']])?>"><?=e($r['username'])?></a><?php else:?><?=e($r['username'])?><?php endif;?></td><?php endif;?>
  <td><?php if($isAlert):?><a href="<?=linkto('alerts',['id'=>$r['id']])?>"><?php endif;?><span class="pill <?=$cls?>"><?=e(EVENT_LABELS[$type]??$type)?></span><?php if($isAlert):?></a><?php endif;?></td>
- <td><?=e(browser_label($r['client']))?><small class="block muted"><?=e(mask_ip($r['ip'],$admin))?></small></td>
- <td><?=e($r['detail'])?></td></tr>
+ <td><?php if($r['client']==='Sentinel'&&$r['ip']===''):?>Hệ thống<?php else:?><?=e(browser_label($r['client']))?><small class="block muted"><?=e(mask_ip($r['ip'],$admin))?></small><?php endif;?></td>
+ <td><?=e(event_text($r,$admin))?></td></tr>
  <?php endforeach;if(!$rows):?><tr><td colspan="<?=$admin?5:4?>" class="empty">Chưa có sự kiện phù hợp.</td></tr><?php endif;?></tbody></table></div>
 <?php }
 function alerts($error,$notice){if($error):?><div class="notice danger" role="alert"><?=e($error)?></div><?php endif;if($notice):?><div class="notice <?=e($notice[1])?>" role="status"><?=e($notice[0])?></div><?php endif;}

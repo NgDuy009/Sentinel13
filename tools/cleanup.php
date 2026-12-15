@@ -4,6 +4,7 @@ if(PHP_SAPI!=='cli'){http_response_code(403);exit;}
 define('SENTINEL',true);$cfg=require __DIR__.'/../private/config.php';require __DIR__.'/../private/core.php';require __DIR__.'/../private/upgrade.php';
 if(($argv[1]??'')!=='--apply'){echo "Dry run only. Use --apply after backing up database.\n";exit;}
 $db=db();upgrade_schema($db);$days=max(30,(int)($cfg['retention_days']??90));$now=time();$cut=$now-$days*86400;$db->beginTransaction();try{
+ if(support_available($db))q($db,'DELETE FROM support_requests WHERE expires_at<=?',[$now]);
  $n=q($db,'DELETE FROM events WHERE created_at<?',[$cut])->rowCount();
  $s=q($db,'DELETE FROM sessions WHERE (revoked_at IS NOT NULL AND revoked_at<?) OR expires_at<?',[$cut,$cut])->rowCount();
  $t=q($db,'DELETE FROM password_reset_tokens WHERE expires_at<?',[$now-86400])->rowCount();

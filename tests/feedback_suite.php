@@ -1,0 +1,71 @@
+<?php
+// Loaded only inside the disposable integration database created by tests/check.php.
+if (PHP_SAPI!=='cli'||empty($created)||!preg_match('/^sentinel_test_[0-9a-f]{12}$/D',$cfg['database']??'')) exit(2);
+(function(PDO $db,array $admin,array $other){
+    global $cfg;
+    $now=time();
+    $policy=['lock_after'=>5,'failure_window'=>600,'lock_seconds'=>900];
+    unset($_SESSION['login_hints']);
+    $sample=login_hint('demo_one',401,$now,$policy);
+    check('Local feedback starts at one', $sample['count']===1);
+    check('Other username independent',login_hint('demo_two',401,$now,$policy)['count']===1);
+    check('IP limit separate from failures',login_hint('demo_one',429,$now,$policy+['retry'=>17])['until']===$now+17);
+    check('Second factor is not a failed password',login_hint('demo_one',202,$now,$policy)===null);
+    check('Expired failure removed at boundary',login_hint('demo_one',401,$now+600,$policy)['count']===1);
+    login_hint('demo_one',401,$now+601,$policy);
+    login_hint('demo_one',401,$now+602,$policy);
+    $pre=login_hint('demo_one',401,$now+603,$policy);
+    check('One before threshold shows warning',$pre['tone']==='warn' && $pre['count']===4);
+    $wait=login_hint('demo_one',401,$now+604,$policy);
+    check('Fifth displays advisory time',$wait['tone']==='wait' && $wait['until']===$now+1504);
+    check('Advisory never prolonged by retries',login_hint('demo_one',401,$now+633,$policy)===$wait);
+    check('Advisory clears at boundary',login_hint('demo_one',401,$now+1504,$policy)['count']===1);
+    $policy['lock_after']=4;
+    login_hint('demo_two',401,$now+1,$policy);
+    check('Threshold of four warns on third',login_hint('demo_two',401,$now+2,$policy)['tone']==='warn');
+    reset_auth();
+    check('Prior login hints cleared',!isset($_SESSION['login_hints']));
+
+    q($db,'INSERT INTO users(username,display_name,password_hash,created_at) VALUES(?,?,?,?)',
+        ['notify_demo','Kiểm tra thông báo',secure_password(bin2hex(random_bytes(17))),$now]);
+    $owner=row($db,(int)$db->lastInsertId());
+    $uid=(int)$owner['id'];
+    $ev=event($db,'NEW_CLIENT',$owner,'','Mẫu thử');
+    session_bind($admin,session_issue($db,$admin));
+    $hidden='internal-'.bin2hex(random_bytes(6));
+    $open=notification_count($db,$owner,'open');
+    check('Investigation starts',update_alert($db,$admin,$ev,'investigating',$hidden));
+    $msg=notification_rows($db,$owner,'updates',1)[0];
+    check('Only affected account sees status', $msg['event_type']==='CASE_CHECK'
+        && !notification_rows($db,$other,'all',1,0,(int)$msg['id']));
+    check('No admin notes, IP or browser in status',!str_contains(json_encode($msg),$hidden)&&$msg['ip']===''&&$msg['client']==='Sentinel');
+    check('Status is never a second admin case',!notification_rows($db,$admin,'open',1,0,(int)$msg['id']));
+    check('No extra action expected of owner',notification_summary($db,$owner)['open']===$open && notification_count($db,$owner,'open')===$open);
+    check('Update cannot be reported back',!update_alert($db,$owner,(int)$msg['id'],'suspect'));
+    check('Editing notes sends no duplicate',update_alert($db,$admin,$ev,'investigating',$hidden.'2')&&notification_count($db,$owner,'updates')===1);
+    check('Investigating tab follows state',count(notification_rows($db,$admin,'investigating',1,0,$ev))===1);
+    check('Closed case needs internal conclusion',!update_alert($db,$admin,$ev,'resolved',''));
+    check('Closing delivers status',update_alert($db,$admin,$ev,'resolved',$hidden)&&notification_count($db,$owner,'updates')===2);
+    check('Closed tab excludes ongoing cases',count(notification_rows($db,$admin,'closed',1,0,$ev))===1 && !notification_rows($db,$admin,'investigating',1,0,$ev));
+    $banner=signal_html($db,$owner,time());
+    check('Resolved banner with no active lock',str_contains($banner,'Đã xử lý')&&!str_contains($banner,$hidden));
+    $msg=notification_rows($db,$owner,'updates',1)[0];
+    check('Receipt removes latest banner without replaying older notices',mark_notifications_read($db,$owner,(int)$msg['id'])&&owner_banner($db,$owner)==='');
+    check('Reopen notifies the owner',update_alert($db,$admin,$ev,'new','')&&str_contains(owner_banner($db,$owner),'Mở lại'));
+    check('False positive notice',update_alert($db,$admin,$ev,'false_positive',$hidden)&&str_contains(owner_banner($db,$owner),'Cảnh báo nhầm'));
+    $report=event($db,'SUSPICIOUS',$owner,'','Báo cáo mẫu');
+    context_event($db,$report,'OWNER_REPORT',$now,$now,'Thử báo cáo',null,[$ev]);
+    update_alert($db,$admin,$report,'resolved',$hidden);
+    $msg=notification_rows($db,$owner,'updates',1)[0];
+    [, $links]=alert_evidence($db,$msg);
+    check('Owner report status links to the public original only', $links===[(int)$msg['id'],$ev] && !str_contains($msg['detail'],$hidden));
+    check('Legacy operator comment is redacted',!str_contains(event_text(['event_type'=>'UNLOCK','detail'=>'Quản trị admin: '.$hidden],false),$hidden));
+    $session=session_issue($db,$owner);
+    session_bind($owner,$session);
+    revoke_all_rows($db,$uid);
+    event($db,'CONTAIN',$owner,'','Emergency');
+    check('No notice on fabricated former session',revoked_message($db,$owner,$session['id'],'wrong',time())===null);
+    check('No notice on old revoked session',revoked_message($db,$owner,$session['id'],$session['secret'],time()+301)===null);
+    check('Bound session receives sign-out reason',str_contains((string)revoked_message($db,$owner,$session['id'],$session['secret'],time()),'khẩn cấp'));
+    reset_auth();
+})($db,$admin,$user);

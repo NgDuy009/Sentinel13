@@ -1,5 +1,6 @@
 <?php if(!defined('SENTINEL'))exit;?>
 <?php if($page==='admin'&&$isAdmin):require __DIR__.'/overview.php';?>
+<?php elseif($page==='support'&&$isAdmin):require __DIR__.'/support_view.php';?>
 <?php elseif($page==='devices'):
 // Render only the session list. No TOTP secrets, QR payload or recovery codes leave the setup page.
 $m=(bool)one($db,'SELECT user_id FROM account_mfa WHERE user_id=?',[$u['id']]);
